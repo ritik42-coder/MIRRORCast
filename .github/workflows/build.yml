@@ -14,12 +14,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Find project folder
+      - name: Locate and repair project
         id: proj
         run: |
-          f=$(find . -name settings.gradle.kts | head -n 1)
-          if [ -z "$f" ]; then echo "settings.gradle.kts not found"; exit 1; fi
-          echo "dir=$(dirname "$f")" >> "$GITHUB_OUTPUT"
+          echo "--- repo files ---"
+          find . -not -path './.git/*' -type f | head -100
+          m=$(find . -path '*src/main/AndroidManifest.xml' | head -n 1)
+          if [ -z "$m" ]; then echo "No Android source found in repo"; exit 1; fi
+          appdir=$(dirname "$(dirname "$(dirname "$m")")")
+          root=$(dirname "$appdir")
+          name=$(basename "$appdir")
+          if [ ! -f "$appdir/build.gradle.kts" ]; then echo "Missing $appdir/build.gradle.kts - re-upload the app folder"; exit 1; fi
+          if [ ! -f "$root/settings.gradle.kts" ] && [ ! -f "$root/settings.gradle" ]; then
+            cat > "$root/settings.gradle.kts" <<'EOS'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "MirrorCast"
+          EOS
+            echo "include(\":$name\")" >> "$root/settings.gradle.kts"
+          fi
+          if [ ! -f "$root/build.gradle.kts" ]; then
+            cat > "$root/build.gradle.kts" <<'EOS'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOS
+          fi
+          if [ ! -f "$root/gradle.properties" ]; then
+            printf 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8\nandroid.useAndroidX=true\nandroid.nonTransitiveRClass=true\n' > "$root/gradle.properties"
+          fi
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+          echo "app=$appdir" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:
@@ -31,11 +61,11 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build signed release APK
-        working-directory: ${{ steps.proj.outputs.dir }}
-        run: gradle :app:assembleRelease --no-daemon -PappVersionCode=${{ github.run_number }}
+        working-directory: ${{ steps.proj.outputs.root }}
+        run: gradle :${{ steps.proj.outputs.name }}:assembleRelease --no-daemon -PappVersionCode=${{ github.run_number }}
 
       - name: Rename APK
-        run: cp "${{ steps.proj.outputs.dir }}/app/build/outputs/apk/release/app-release.apk" MirrorCast-v1.0.${{ github.run_number }}.apk
+        run: cp ${{ steps.proj.outputs.app }}/build/outputs/apk/release/*.apk MirrorCast-v1.0.${{ github.run_number }}.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
