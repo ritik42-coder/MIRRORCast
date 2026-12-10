@@ -17,14 +17,25 @@ jobs:
       - name: Unzip project
         id: proj
         run: |
-          echo "--- repo files ---"
-          find . -not -path './.git/*' -type f | head -50
           z=$(find . -maxdepth 2 -iname '*.zip' | head -n 1)
           if [ -z "$z" ]; then echo "No zip found in repo. Upload MirrorCast.zip"; exit 1; fi
           unzip -q "$z" -d _src
           s=$(find _src -name settings.gradle.kts | head -n 1)
           if [ -z "$s" ]; then echo "settings.gradle.kts not found inside the zip"; exit 1; fi
           echo "root=$(dirname "$s")" >> "$GITHUB_OUTPUT"
+
+      - name: Add Maven mirror
+        run: |
+          cat > "$GITHUB_WORKSPACE/mirror.init.gradle" <<'EOS'
+          settingsEvaluated { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+              }
+              settings.dependencyResolutionManagement.repositories {
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+              }
+          }
+          EOS
 
       - uses: actions/setup-java@v4
         with:
@@ -37,7 +48,13 @@ jobs:
 
       - name: Build signed release APK
         working-directory: ${{ steps.proj.outputs.root }}
-        run: gradle :app:assembleRelease --no-daemon -PappVersionCode=${{ github.run_number }}
+        run: |
+          for i in 1 2 3; do
+            gradle :app:assembleRelease --no-daemon -I "$GITHUB_WORKSPACE/mirror.init.gradle" -PappVersionCode=${{ github.run_number }} && break
+            if [ "$i" = "3" ]; then echo "Build failed after 3 tries"; exit 1; fi
+            echo "Attempt $i failed, waiting 60s before retry"
+            sleep 60
+          done
 
       - name: Rename APK
         run: cp ${{ steps.proj.outputs.root }}/app/build/outputs/apk/release/*.apk MirrorCast-v1.0.${{ github.run_number }}.apk
