@@ -24,6 +24,16 @@ jobs:
           if [ -z "$s" ]; then echo "settings.gradle.kts not found inside the zip"; exit 1; fi
           echo "root=$(dirname "$s")" >> "$GITHUB_OUTPUT"
 
+      - name: Put relay server address into the app
+        run: |
+          mkdir -p "${{ steps.proj.outputs.root }}/app/src/main/assets"
+          if [ -f relay_url.txt ]; then
+            cp relay_url.txt "${{ steps.proj.outputs.root }}/app/src/main/assets/relay_url.txt"
+            echo "Relay address baked in: $(cat relay_url.txt)"
+          else
+            echo "No relay_url.txt in the repo. The app will ask for the server address in Settings."
+          fi
+
       - name: Add Maven mirror
         run: |
           cat > "$GITHUB_WORKSPACE/mirror.init.gradle" <<'EOS'
@@ -57,13 +67,13 @@ jobs:
           done
 
       - name: Rename APK
-        run: cp ${{ steps.proj.outputs.root }}/app/build/outputs/apk/release/*.apk MirrorCast-v1.0.${{ github.run_number }}.apk
+        run: cp ${{ steps.proj.outputs.root }}/app/build/outputs/apk/release/*.apk MirrorCast-v2.0.${{ github.run_number }}.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: MirrorCast v1.0.${{ github.run_number }}
+          tag_name: v2.0.${{ github.run_number }}
+          name: MirrorCast v2.0.${{ github.run_number }}
           body: |
             Install the APK below. It is signed with the same key every time, so it updates over the previous version without uninstalling.
-          files: MirrorCast-v1.0.${{ github.run_number }}.apk
+          files: MirrorCast-v2.0.${{ github.run_number }}.apk
